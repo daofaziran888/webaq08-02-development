@@ -4,10 +4,10 @@ export const MODULE = 'publish'
 export const ENTITY = '发布登记'
 export const NAME = '发布登记'
 export const OPERATION_TERM = "登记发布"
-export const FIELDS = ["公报编号", "发布日期", "发布渠道", "发布标识", "经手编辑", "登记日期", "备注"]
+export const FIELDS = ["公报编号", "发布日期", "发布渠道", "所核正文", "随发材料", "未随发材料", "实际核对人", "签发凭据", "正文版本", "发布标识", "经手编辑", "登记日期", "备注"]
 export const REQUIRED_FIELDS = ["公报编号", "发布日期", "发布渠道"]
 export const STATUS_ORDER = ["拟稿", "待审读", "已核准", "已撤回"]
-export const ACTION_RULES: Record<string, string> = {"登记发布": "已核准", "送交审读": "待审读", "申请撤回": "已撤回"}
+export const ACTION_RULES: Record<string, string> = {"登记发布": "已核准", "重查发布": "已核准", "送交审读": "待审读", "申请撤回": "已撤回"}
 
 export function validate(values: Record<string, string>): string[] {
   return REQUIRED_FIELDS.filter((field) => !values[field]?.trim())

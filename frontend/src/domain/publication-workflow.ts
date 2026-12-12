@@ -1,7 +1,15 @@
 import { createEntry, runAction } from '@/api/local-service'
-import { listRows } from '@/data/local-store'
+import { listRows, syncFromStorage } from '@/data/local-store'
 import type { ActionResult, EntryRow } from '@/data/types'
 import { canPublishAfterApproval, checkProofingBeforeApproval } from './cross-module'
+import {
+  confirmEditorCheck,
+  getIssueState,
+  registerPublish,
+  recheckPublish,
+  returnToEditorCheck,
+  signApproval,
+} from './issue-check'
 
 function rowsWithCode(module: string, field: string, code: string): EntryRow[] {
   return listRows(module).filter(row => row[field] === code)
@@ -12,6 +20,8 @@ function archiveKey(code: string): string {
 }
 
 export function lookupPublication(value: string) {
+  // 另一个窗口可能刚签发或刚受理更正，先重读本机台账
+  syncFromStorage()
   const code = value.trim()
   const proofing = rowsWithCode('proofing', '文稿编号', code)
   const approval = rowsWithCode('approval', '文稿编号', code)
@@ -26,12 +36,22 @@ export function lookupPublication(value: string) {
     archive,
     proofingResult: checkProofingBeforeApproval(code),
     approvalResult: canPublishAfterApproval(code),
+    issue: getIssueState(code),
   }
 }
 
-export type WorkflowOperation = 'sign' | 'publish' | 'create-archive' | 'confirm-archive'
+export type WorkflowOperation =
+  | 'sign'
+  | 'publish'
+  | 'recheck'
+  | 'return-check'
+  | 'confirm-editor-check'
+  | 'create-archive'
+  | 'confirm-archive'
 
 export function runPublicationOperation(code: string, operation: WorkflowOperation, id: number): ActionResult {
+  // 陈旧窗口重新取数：不能按打开页面时的旧快照办理
+  syncFromStorage()
   const state = lookupPublication(code)
   if (!state.code) return { ok: false, message: '请填写公报编号' }
 
@@ -41,14 +61,27 @@ export function runPublicationOperation(code: string, operation: WorkflowOperati
       if (!record || record.status === '已撤回') return { ok: false, message: '找不到可签发的审签记录' }
       if (record.status === '已核准') return { ok: true, message: '这条审签记录已签发' }
       if (!state.proofingResult.canApprove) return { ok: false, message: state.proofingResult.message }
-      return runAction('approval', id, '签发')
+      return signApproval(id, String(record['签发人'] ?? '') || '签发人')
+    }
+    case 'return-check': {
+      const record = state.approval.find(row => row.id === id)
+      if (!record) return { ok: false, message: '找不到可退回的审签记录' }
+      return returnToEditorCheck(id, String(record['签发人'] ?? '') || '签发人')
+    }
+    case 'confirm-editor-check': {
+      const record = state.approval.find(row => row.id === id)
+      if (!record) return { ok: false, message: '找不到待核对的送签记录' }
+      return confirmEditorCheck(id, String(record['经手编辑'] ?? '') || '经办人')
     }
     case 'publish': {
       const record = state.publication.find(row => row.id === id)
       if (!record || record.status === '已撤回') return { ok: false, message: '找不到可办理的发布登记' }
       if (record.status === '已核准') return { ok: true, message: '这条发布登记已办结' }
       if (!state.approvalResult.allowed) return { ok: false, message: state.approvalResult.reason }
-      return runAction('publish', id, '登记发布')
+      return registerPublish(id, { checkedBy: String(record['经手编辑'] ?? '') })
+    }
+    case 'recheck': {
+      return recheckPublish(id, state.publication.find(row => row.id === id)?.['经手编辑'] ? String(state.publication.find(row => row.id === id)?.['经手编辑']) : '经办人')
     }
     case 'create-archive': {
       const record = state.publication.find(row => row.id === id)

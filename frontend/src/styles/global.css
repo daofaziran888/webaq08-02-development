@@ -267,3 +267,15 @@ h2 {
 .cm-item.error .cm-label { color: #ef4444; }
 .cm-empty { padding: 12px; text-align: center; color: var(--muted); font-size: 13px; }
 .cross-info { color: #22c55e; }
+/* 正文单发核对 */
+.check-panel { margin: 12px 0; background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.check-panel h3 { margin: 0 0 8px; }
+.check-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.check-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 16px; margin-top: 10px; }
+.check-columns h4 { margin: 0 0 6px; font-size: 14px; }
+.body-preview { margin: 0; padding: 10px; background: #f2f5f0; border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.body-editor-label { display: block; margin-top: 10px; }
+.body-editor-label span { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+.body-editor-label textarea { width: 100%; font: inherit; padding: 8px; border: 1px solid #9eafa4; border-radius: 6px; }
+.check-panel .muted { color: var(--muted); font-size: 12px; }
+.check-panel .warn { color: #8a5a12; font-size: 13px; }

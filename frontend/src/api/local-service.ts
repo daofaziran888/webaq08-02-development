@@ -1,7 +1,8 @@
 import { MODULE_BY_KEY } from '@/data/modules'
-import { allRows, listRows, resetRows, saveRows } from '@/data/local-store'
+import { allRows, listRows, resetRows, saveRows, syncFromStorage } from '@/data/local-store'
 import type { ActionResult, EntryRow, ModuleMeta, OverviewResult, PageResult } from '@/data/types'
 import { domainFor } from '@/domain'
+import { recheckPublish, registerPublish, signApproval, submitTableHeaderOpinion } from '@/domain/issue-check'
 
 // 会写进数据的「往回走」动作：命中就把这条记录标成异常态，看板上能一眼看出来。
 const NEGATIVE_ACTIONS = ['撤回', '撤销', '作废', '拒绝', '驳回', '停用', '忽略', '下线', '回滚']
@@ -25,11 +26,13 @@ export function filterRows(rows: EntryRow[], filters: Record<string, string>): E
 }
 
 export function listEntries(key: string, filters: Record<string, string> = {}): PageResult {
+  syncFromStorage()
   const matched = filterRows(listRows(key), filters)
   return { items: matched, total: matched.length, page: 1, size: matched.length }
 }
 
 export function createEntry(key: string, values: Record<string, string>): ActionResult {
+  syncFromStorage()
   const meta = moduleMeta(key)
   const missing = domainFor(key).validate(values)
   if (missing.length) {
@@ -49,6 +52,7 @@ export function createEntry(key: string, values: Record<string, string>): Action
 }
 
 export function runAction(key: string, id: number, action: string): ActionResult {
+  syncFromStorage()
   const meta = moduleMeta(key)
   const target = domainFor(key).actionTarget(action)
   if (!target) {
@@ -58,6 +62,20 @@ export function runAction(key: string, id: number, action: string): ActionResult
   const index = rows.findIndex((row) => Number(row.id) === id)
   if (index < 0) {
     return { ok: false, message: `没有找到编号为 ${id} 的${meta.entity}` }
+  }
+
+  // 签发与发布登记按实际核对过的材料办理，统一走正文单发核对规则。
+  if (key === 'approval' && action === '签发') {
+    return signApproval(id, String(rows[index]['签发人'] ?? '') || '签发人')
+  }
+  if (key === 'publish' && action === '登记发布') {
+    return registerPublish(id, { checkedBy: String(rows[index]['经手编辑'] ?? '') })
+  }
+  if (key === 'publish' && action === '重查发布') {
+    return recheckPublish(id, String(rows[index]['经手编辑'] ?? ''))
+  }
+  if (key === 'annex' && action === '表头意见送审') {
+    return submitTableHeaderOpinion(id, String(rows[index]['表头意见'] ?? ''), String(rows[index]['经手编辑'] ?? ''))
   }
   const hold = meta.hold
   if (hold && action === hold.action) {
@@ -117,6 +135,7 @@ export function downloadEntries(key: string, filters: Record<string, string> = {
 }
 
 export function loadOverview(): OverviewResult {
+  syncFromStorage()
   const rows = allRows()
   const modules = [...MODULE_BY_KEY.values()].map((meta) => {
     const entries = rows[meta.key] ?? []

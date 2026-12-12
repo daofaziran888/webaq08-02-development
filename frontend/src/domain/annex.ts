@@ -4,10 +4,10 @@ export const MODULE = 'annex'
 export const ENTITY = '附件清单'
 export const NAME = '附件清单'
 export const OPERATION_TERM = "登记附件"
-export const FIELDS = ["附件名称", "附件形式", "附件页码", "附件标识", "经手编辑", "登记日期", "备注"]
+export const FIELDS = ["附件名称", "附件形式", "附件页码", "公报编号", "表头意见", "表头审查", "附件标识", "经手编辑", "登记日期", "备注"]
 export const REQUIRED_FIELDS = ["附件名称", "附件形式", "附件页码"]
 export const STATUS_ORDER = ["拟稿", "待审读", "已核准", "已撤回"]
-export const ACTION_RULES: Record<string, string> = {"登记附件": "已核准", "送交审读": "待审读", "申请撤回": "已撤回"}
+export const ACTION_RULES: Record<string, string> = {"登记附件": "已核准", "表头意见送审": "已核准", "送交审读": "待审读", "申请撤回": "已撤回"}
 
 export function validate(values: Record<string, string>): string[] {
   return REQUIRED_FIELDS.filter((field) => !values[field]?.trim())

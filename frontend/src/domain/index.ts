@@ -45,3 +45,4 @@ export function domainFor(key: string) {
 }
 
 export * from './cross-module'
+export * from './issue-check'

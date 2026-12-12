@@ -43,6 +43,59 @@
       </span>
     </p>
 
+    <section v-if="meta.key === 'approval' || meta.key === 'publish'" class="check-panel" data-testid="standalone-check-panel">
+      <h3>正文单发核对视图</h3>
+      <p class="muted">列出本次拟刊正文及随发材料；签发与发布登记都按这里核对过的正文办理。</p>
+      <form class="check-form" @submit.prevent="loadCheck">
+        <label class="filter-item">
+          <span>公报编号</span>
+          <input v-model="checkCode" data-testid="check-code" required />
+        </label>
+        <button class="btn" type="submit" data-testid="load-check">打开核对视图</button>
+      </form>
+      <p v-if="checkMessage" data-testid="check-message">{{ checkMessage }}</p>
+      <template v-if="checkState">
+        <p data-testid="check-verdict">正文 {{ checkState.check.ok ? '可脱离附件单独刊发' : '不能单独刊发' }}：{{ checkState.check.message }}</p>
+        <div class="check-columns">
+          <div>
+            <h4>本次拟刊正文</h4>
+            <pre class="body-preview" data-testid="check-preview">{{ checkState.signedBody || checkState.body || '（正文为空）' }}</pre>
+            <p v-if="checkState.signed" class="muted">
+              已签正文 {{ bodyHash(checkState.signedBody) }}；实际核对人：{{ checkState.signed['实际核对人'] }}；方式：{{ checkState.signed['核对方式'] }}
+            </p>
+            <label class="body-editor-label">
+              <span>补正正文（补入读者所需合计等）</span>
+              <textarea v-model="checkDraft" rows="3" data-testid="check-draft"></textarea>
+            </label>
+            <button class="btn" type="button" data-testid="check-save-body" @click="saveCheckBody">保存正文补正</button>
+          </div>
+          <div>
+            <h4>随发材料</h4>
+            <ul data-testid="check-material-list">
+              <li v-for="item in checkState.check.materials" :key="item.id">
+                {{ item.name }}（{{ item.form }}）— {{ item.ready ? '可随发' : `不随发：${item.reason}` }}
+              </li>
+              <li v-if="!checkState.check.materials.length">无附件材料，正文单发</li>
+            </ul>
+            <p v-if="checkState.correctionPending" class="warn">存在同号正文更正（待重签），原已签单发件暂未撤签。</p>
+            <div v-if="meta.key === 'publish' && checkState.signedBody" class="adopt-list">
+              <p class="muted">发布登记若预填了旧正文，可改用下列实际签发的正文：</p>
+              <button
+                v-for="row in checkState.approvals.filter(item => item.status === '已核准' && String(item['所核正文'] ?? '') === checkState!.signedBody)"
+                :key="row.id"
+                class="btn"
+                type="button"
+                :data-testid="`adopt-approval-${row.id}`"
+                @click="adoptBody(row)"
+              >
+                采用 {{ row['审签标识'] || `审签#${row.id}` }} 的所核正文
+              </button>
+            </div>
+          </div>
+        </div>
+      </template>
+    </section>
+
     <form class="filter-bar" @submit.prevent="reload">
       <label v-for="field in filterFields" :key="field" class="filter-item">
         <span>{{ field }}</span>
@@ -120,6 +173,17 @@ import {
   runAction as applyAction,
 } from '@/api/local-service'
 import type { EntryRow } from '@/data/types'
+import { listRows, saveRows } from '@/data/local-store'
+import {
+  bodyHash,
+  confirmEditorCheck,
+  getIssueState,
+  registerPublish,
+  recheckPublish,
+  returnToEditorCheck,
+  signApproval,
+  updateArticleBody,
+} from '@/domain/issue-check'
 import {
   canPublishAfterApproval,
   checkProofingBeforeApproval,
@@ -130,6 +194,7 @@ import {
   getCrossModuleDashboard,
   syncArchiveCopiesFromDistribution,
   monthlyStatistics,
+  getFormatChecksForAnnex,
 } from '@/domain/cross-module'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -177,15 +242,18 @@ const crossState = computed<CrossItem[]>(() => {
   if (key === 'publish') {
     for (const row of rows.value) {
       const code = String(row['公报编号'] ?? '')
-      if (code) {
-        const ap = canPublishAfterApproval(code)
-        items.push({
-          key: `approval-${code}`,
-          label: `审签→发布 (${code})`,
-          value: ap.reason,
-          severity: ap.allowed ? 'info' : 'warn',
-        })
-      }
+      if (!code) continue
+      const ap = canPublishAfterApproval(code)
+      const issue = getIssueState(code)
+      const value = issue.correctionPending
+        ? `${ap.reason}；存在同号正文更正（待重签），登记只取实际签发正文`
+        : ap.reason
+      items.push({
+        key: `approval-${code}`,
+        label: `审签→发布 (${code})`,
+        value,
+        severity: ap.allowed ? 'info' : 'warn',
+      })
     }
   }
 
@@ -312,10 +380,24 @@ const crossState = computed<CrossItem[]>(() => {
   }
 
   if (key === 'annex') {
+    const seen = new Set<string>()
+    for (const row of rows.value) {
+      const { rules } = getFormatChecksForAnnex(Number(row.id))
+      for (const rule of rules) {
+        if (seen.has(rule)) continue
+        seen.add(rule)
+        items.push({
+          key: `annex-format-${row.id}-${rule}`,
+          label: `附件→格式审查（${String(row['附件名称'])}·${String(row['附件形式'])}）`,
+          value: `${rule}（附件形式决定审查项目）`,
+          severity: 'info',
+        })
+      }
+    }
     items.push({
       key: 'annex-format-link',
       label: '附件→格式审查',
-      value: '附件形式决定格式审查的审查项目',
+      value: '附件形式决定格式审查的审查项目；表头意见可在格式审查单独提交',
       severity: 'info',
     })
   }
@@ -408,12 +490,77 @@ async function submitCreate() {
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
-    if (!result.ok) throw new Error(result.message)
+    // 审签与发布的关键动作按正文单发核对规则办理
+    if (meta.key === 'approval' && action === '签发') {
+      const outcome = signApproval(Number(row.id), String(row['签发人'] ?? '') || '签发人')
+      crossMessage.value = outcome.message
+      if (!outcome.ok) throw new Error(outcome.message)
+    } else if (meta.key === 'approval' && action === '退回经办人补办核对') {
+      const outcome = returnToEditorCheck(Number(row.id), String(row['签发人'] ?? '') || '签发人')
+      crossMessage.value = outcome.message
+      if (!outcome.ok) throw new Error(outcome.message)
+    } else if (meta.key === 'approval' && action === '正文单发核对') {
+      const outcome = confirmEditorCheck(Number(row.id), String(row['经手编辑'] ?? '') || '经办人')
+      crossMessage.value = outcome.message
+      if (!outcome.ok) throw new Error(outcome.message)
+    } else if (meta.key === 'publish' && action === '登记发布') {
+      const outcome = registerPublish(Number(row.id), { checkedBy: String(row['经手编辑'] ?? '') })
+      crossMessage.value = outcome.message
+      if (!outcome.ok) throw new Error(outcome.message)
+    } else if (meta.key === 'publish' && action === '重查发布') {
+      const outcome = recheckPublish(Number(row.id), String(row['经手编辑'] ?? '') || '经办人')
+      crossMessage.value = outcome.message
+      if (!outcome.ok) throw new Error(outcome.message)
+    } else {
+      const result = await applyAction(meta.key, Number(row.id), action)
+      if (!result.ok) throw new Error(result.message)
+    }
+    if (checkState.value) await loadCheck()
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
   }
+}
+
+// ====== 正文单发核对视图 ======
+const checkCode = ref('')
+const checkState = ref<ReturnType<typeof getIssueState>>()
+const checkMessage = ref('')
+const checkDraft = ref('')
+
+function loadCheck() {
+  const code = checkCode.value.trim()
+  if (!code) return
+  checkState.value = getIssueState(code)
+  checkDraft.value = checkState.value.body
+  checkMessage.value = checkState.value.signed
+    ? `已签发正文 ${bodyHash(checkState.value.signedBody)}（实际核对人：${String(checkState.value.signed['实际核对人'] ?? '—')}）`
+    : '尚未签发'
+}
+
+function adoptBody(approval: EntryRow) {
+  if (!checkState.value) return
+  const rows = listRows('publish')
+  const code = checkState.value.code
+  const body = String(approval['所核正文'] ?? '')
+  const next = rows.map((row) => (
+    String(row['公报编号'] ?? '') === code && row.status !== '已核准'
+      ? { ...row, '所核正文': body }
+      : row
+  ))
+  saveRows('publish', next)
+  checkMessage.value = `已把 ${String(approval['审签标识'] ?? approval.id)} 的所核正文带入未办结的发布登记`
+  void reload()
+}
+
+function saveCheckBody() {  if (!checkState.value?.article) {
+    checkMessage.value = '找不到对应公报文稿'
+    return
+  }
+  const outcome = updateArticleBody(Number(checkState.value.article.id), checkDraft.value, '经办人')
+  checkState.value = getIssueState(checkState.value.code)
+  checkMessage.value = outcome.message
+  void reload()
 }
 
 let requestNumber = 0

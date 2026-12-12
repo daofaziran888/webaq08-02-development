@@ -29,6 +29,22 @@ function readStorage(): Record<string, EntryRow[]> {
 
 let cache: Record<string, EntryRow[]> | null = null
 
+/**
+ * 同一浏览器里可能有多个窗口（审签页、刊发办理、附件检查）。
+ * 每个窗口各有一份模块内存缓存，办理动作开始前先从 localStorage 重读，
+ * 避免拿另一个窗口的旧台账做签发或发布登记。
+ */
+export function syncFromStorage(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return
+  const raw = window.localStorage.getItem(STORAGE_KEY)
+  if (!raw) return
+  try {
+    cache = { ...clone(SEED_ROWS), ...(JSON.parse(raw) as Record<string, EntryRow[]>) }
+  } catch {
+    // 存储内容损坏时保留当前缓存，不覆盖用户数据
+  }
+}
+
 export function allRows(): Record<string, EntryRow[]> {
   if (cache === null) {
     cache = readStorage()
